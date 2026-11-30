@@ -429,10 +429,10 @@ class SessionRepository {
     // Sport has nothing to compare, and an empty log has no result yet.
     final pct = (m.setCount == 0 || !exercise.type.tracksProgress)
         ? null
-        : Progress.pctTenths(m.volume, prev?.volume);
+        : Progress.pctTenths(m.score, prev?.volume);
     await (db.update(db.exerciseLogs)..where((t) => t.id.equals(log.id))).write(
       ExerciseLogsCompanion(
-        volume: Value(m.volume),
+        volume: Value(m.score), // holds the progress score, see tables.dart
         setCount: Value(m.setCount),
         bestWeight: Value(m.setCount == 0 ? null : m.topWeight),
         repsAtTop: Value(m.repsAtTop),
@@ -463,7 +463,7 @@ class SessionRepository {
     );
     await (db.update(db.exerciseLogs)..where((t) => t.id.equals(logId))).write(
       ExerciseLogsCompanion(
-        volume: Value(m.volume),
+        volume: Value(m.score), // holds the progress score, see tables.dart
         setCount: Value(m.setCount),
         bestWeight: Value(m.setCount == 0 ? null : m.topWeight),
         repsAtTop: Value(m.repsAtTop),
@@ -521,6 +521,7 @@ class SessionRepository {
           ..where((t) => t.sessionId.equals(sessionId)))
         .get();
     final active = logs.where((l) => l.setCount > 0).toList();
+    // Not shown anywhere: a sum of progress scores of different kinds.
     final volume = active.fold<int>(0, (a, l) => a + l.volume);
     final setCount = active.fold<int>(0, (a, l) => a + l.setCount);
 
@@ -539,29 +540,21 @@ class SessionRepository {
             ..where((t) =>
                 t.sessionId.equals(prev.id) & t.setCount.isBiggerThanValue(0)))
           .get();
-      // Volume (kg x reps) and seconds can't be added, so each kind of work
-      // is compared on its own and the results averaged. Sport is left out.
+      // The average of each repeated exercise's own change, so kilograms,
+      // seconds and metres are never added together. Sport has nothing to
+      // compare and is left out.
       final ids = {for (final l in [...active, ...prevLogs]) l.exerciseId};
-      final types = {
+      final tracked = {
         for (final e in await (db.select(db.exercises)
               ..where((t) => t.id.isIn(ids)))
             .get())
-          e.id: e.type,
+          if (e.type.tracksProgress) e.id,
       };
-      Map<int, int> volumes(
-        List<ExerciseLog> logs,
-        bool Function(ExerciseType) pick,
-      ) =>
-          {
+      Map<int, int> scores(List<ExerciseLog> logs) => {
             for (final l in logs)
-              if (pick(types[l.exerciseId]!)) l.exerciseId: l.volume,
+              if (tracked.contains(l.exerciseId)) l.exerciseId: l.volume,
           };
-      pct = Progress.sessionPctByKind(
-        nowStrength: volumes(active, (t) => t.isStrength),
-        previousStrength: volumes(prevLogs, (t) => t.isStrength),
-        nowTimed: volumes(active, (t) => t == ExerciseType.timed),
-        previousTimed: volumes(prevLogs, (t) => t == ExerciseType.timed),
-      );
+      pct = Progress.sessionPctTenths(scores(active), scores(prevLogs));
     }
 
     await (db.update(db.sessions)..where((t) => t.id.equals(sessionId))).write(
@@ -785,7 +778,7 @@ class SessionRepository {
         for (final r in recent)
           ExerciseSession(
             day: r.day,
-            volume: r.volume,
+            score: r.volume,
             topWeight: r.bestWeight ?? 0,
             repsAtTop: r.repsAtTop,
             sets: setsByLog[r.id] ?? const [],
@@ -861,4 +854,24 @@ final sessionRepositoryProvider = Provider<SessionRepository>(
 final streakRefreshProvider = FutureProvider<void>((ref) {
   ref.watch(todayProvider);
   return ref.read(sessionRepositoryProvider).refreshStreak();
+});
+
+/// Bump this when the way cached values are CALCULATED changes (not the table
+/// layout). On the next start the app rebuilds every cached value once, so
+/// existing users see the new numbers for their old workouts too.
+///
+/// 2: progress is measured on the best set's estimated one-rep max, and the
+///    session percentage is the average of each exercise's change (it was total
+///    volume).
+const int derivedDataVersion = 2;
+
+/// Rebuilds the cached values once after an update that changed how they are
+/// calculated. The app shows an "Updating" screen while it runs. A new install
+/// has nothing to rebuild, so this is instant there.
+final derivedDataProvider = FutureProvider<void>((ref) async {
+  final prefs = ref.watch(sharedPreferencesProvider);
+  const key = 'derived_data_version';
+  if ((prefs.getInt(key) ?? 0) >= derivedDataVersion) return;
+  await ref.read(sessionRepositoryProvider).rebuildAll();
+  await prefs.setInt(key, derivedDataVersion);
 });

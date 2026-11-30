@@ -52,7 +52,7 @@ class BenchmarkRunner {
       300,
       await _sample(years.length * 2, (i) async {
         final year = years[i % years.length];
-        await queries.loadYear(year);
+        await queries.loadYear(year, today: today);
         await queries.loadHeatmap(year);
       }),
     ));

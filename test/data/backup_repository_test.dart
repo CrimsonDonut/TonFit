@@ -232,7 +232,10 @@ void main() {
     await a.backup.exportCsv(file);
     final lines = file.readAsLinesSync();
 
-    expect(lines.first, equals('date,program,exercise,set,weight_kg,reps,seconds'));
+    expect(
+      lines.first,
+      equals('date,program,exercise,set,weight_kg,reps,seconds,distance_km'),
+    );
     // 2 + 2 sets on the 19th, 1 on the 21st, 2 + 1 on the 26th.
     expect(lines.length, equals(1 + 8));
     expect(lines, contains('2026-10-19,Push,Bench Press,1,60,10,,'));

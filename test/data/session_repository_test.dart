@@ -155,7 +155,7 @@ void main() {
     expect(log.pct, isNull);
     expect(log.prevLogId, isNull);
     expect(log.setCount, equals(3));
-    expect(log.volume, equals(6000 * 10 + 6000 * 8 + 5700 * 8));
+    expect(log.volume, equals(6000 * 40)); // best set: 60 kg x 10 reps
     expect(log.bestWeight, equals(6000));
     expect(log.repsAtTop, equals(10));
 
@@ -207,11 +207,11 @@ void main() {
     final logA = await logOf(a, 'Push', 'Bench Press');
     final logB = await logOf(b, 'Push', 'Bench Press');
     expect(logB.prevLogId, equals(logA.id));
-    expect(logB.pct, equals(33)); // +3.3%
+    expect(logB.pct, equals(25)); // best set 60 x 10 -> 60 x 11: +2.5%
 
     final sB = await sessionRow(b);
     expect(sB.prevSessionId, equals(a));
-    expect(sB.summaryPct, equals(33));
+    expect(sB.summaryPct, equals(25));
   });
 
   test('skipped and new exercises do not distort the session percentage',
@@ -267,7 +267,7 @@ void main() {
     expect(rows.map((r) => r.idx).toList(), equals([1, 2]));
     expect(rows.map((r) => r.reps).toList(), equals([10, 8]));
     final fresh = await logOf(sid, 'Push', 'Bench Press');
-    expect(fresh.volume, equals(6000 * 10 + 5700 * 8));
+    expect(fresh.volume, equals(6000 * 40)); // best remaining set: 60 x 10
     expect(fresh.setCount, equals(2));
   });
 
@@ -719,7 +719,7 @@ void main() {
       final ids = <int>[];
       for (final d in [5, 12, 19, 26]) {
         ids.add(await workout('Push', at(10, d), {
-          'Overhead Press': [(40, 8), (40, 8), (40, 8)],
+          'Overhead Press': [(40, 8)],
         }));
       }
       expect((await suggestionsFor(ids.last)).single.ruleId, equals('stall'));
@@ -751,5 +751,84 @@ void main() {
     await repo.refreshStreak();
     streak = await db.select(db.streakStates).getSingle();
     expect([streak.currentWeeks, streak.longestWeeks], equals([0, 3]));
+  });
+
+  test('heavier weight for fewer reps shows as progress, as in the reported case', () async {
+    // A shoulder press: 90 kg x 7 then x 4, and a week later 110 kg x 5 then x 3.
+    // Total volume fell (11 reps -> 8 reps), but the strength went up.
+    final a = await workout('Push', at(10, 19), {
+      'Overhead Press': [(90, 7), (90, 4)],
+    });
+    final b = await workout('Push', at(10, 26), {
+      'Overhead Press': [(110, 5), (110, 3)],
+    });
+
+    final first = await logOf(a, 'Push', 'Overhead Press');
+    final second = await logOf(b, 'Push', 'Overhead Press');
+    expect(first.volume, equals(9000 * 37)); // best set 90 kg x 7
+    expect(second.volume, equals(11000 * 35)); // best set 110 kg x 5
+    expect(second.pct, equals(156)); // +15.6%, not a loss
+    expect((await sessionRow(b)).summaryPct, equals(156));
+  });
+
+  group('rest days appear in History without being logged', () {
+    final queries = () => WorkoutQueries(db);
+    int day(int y, int m, int d) => EpochDay.fromDate(DateTime(y, m, d));
+
+    test('every day without a session is a rest day, up to yesterday', () async {
+      await workout('Push', at(10, 19), {'Bench Press': [(60, 10)]});
+      final year = await queries().loadYear(2026, today: day(2026, 10, 24));
+
+      // Newest first: the 23rd back to the 19th. Today (the 24th) is not listed.
+      expect(year.days.map((d) => d.day).toList(),
+          equals([for (var d = 23; d >= 19; d--) day(2026, 10, d)]));
+      final rest = year.days.where((d) => d.sessionId == null);
+      expect(rest.length, equals(4));
+      expect(rest.every((d) => d.isRest), isTrue);
+      expect(year.days.last.sessionId, isNotNull); // the 19th is the session
+    });
+
+    test('a day with a session is not also a rest day', () async {
+      await workout('Push', at(10, 19), {'Bench Press': [(60, 10)]});
+      await workout('Push', at(10, 22), {'Bench Press': [(62, 10)]});
+      final year = await queries().loadYear(2026, today: day(2026, 10, 24));
+      final on22 = year.days.where((d) => d.day == day(2026, 10, 22));
+      expect(on22.length, equals(1));
+      expect(on22.single.sessionId, isNotNull);
+    });
+
+    test('a manual rest mark is not shown twice', () async {
+      await workout('Push', at(10, 19), {'Bench Press': [(60, 10)]});
+      await repo.markRest(day(2026, 10, 21));
+      final year = await queries().loadYear(2026, today: day(2026, 10, 24));
+      expect(year.days.where((d) => d.day == day(2026, 10, 21)).length, equals(1));
+    });
+
+    test('nothing is invented before the first logged day', () async {
+      await workout('Push', at(10, 19), {'Bench Press': [(60, 10)]});
+      final year = await queries().loadYear(2026, today: day(2026, 10, 24));
+      expect(year.days.every((d) => d.day >= day(2026, 10, 19)), isTrue);
+      // And a year before any data is empty.
+      expect((await queries().loadYear(2025, today: day(2026, 10, 24))).days, isEmpty);
+    });
+
+    test('a new user with no data has no rest days', () async {
+      final year = await queries().loadYear(2026, today: day(2026, 10, 24));
+      expect(year.days, isEmpty);
+    });
+
+    test('across a new year: January starts on the 1st, the old year ends on the 31st', () async {
+      await workout('Push', DateTime(2025, 12, 30, 18), {'Bench Press': [(60, 10)]});
+      final today = day(2026, 1, 3);
+
+      final y2026 = await queries().loadYear(2026, today: today);
+      expect(y2026.days.map((d) => d.day).toList(),
+          equals([day(2026, 1, 2), day(2026, 1, 1)]));
+
+      final y2025 = await queries().loadYear(2025, today: today);
+      expect(y2025.days.map((d) => d.day).toList(),
+          equals([day(2025, 12, 31), day(2025, 12, 30)]));
+      expect(y2025.days.last.sessionId, isNotNull);
+    });
   });
 }

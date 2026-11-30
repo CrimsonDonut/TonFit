@@ -39,16 +39,29 @@ void main() {
       expect(suggestionMessage(hit), contains('Try adding 1–2 reps'));
     });
 
-    test('varied but flat volume gets no tip', () {
+    test('the same best set with different other sets still stalls, but gets no tip', () {
+      // Every session's best set is 40 kg x 8, but the other sets differ, so the
+      // sets are not identical and the "try adding reps" tip does not apply.
       final hit = engine.evaluate(ctx([
-        s(4, [const SetData(4000, 8), const SetData(4000, 8)]),
-        s(3, [const SetData(4000, 7), const SetData(4000, 9)]),
-        s(2, [const SetData(4000, 9), const SetData(4000, 7)]),
-        s(1, [const SetData(4000, 8), const SetData(4000, 8)]),
+        s(4, [const SetData(4000, 8), const SetData(4000, 7)]),
+        s(3, [const SetData(4000, 8), const SetData(4000, 6)]),
+        s(2, [const SetData(4000, 8), const SetData(4000, 8)]),
+        s(1, [const SetData(4000, 8), const SetData(4000, 5)]),
       ]));
       expect(hit?.ruleId, equals('stall'));
       expect(hit!.params['identical'], isFalse);
       expect(suggestionMessage(hit), isNot(contains('Try adding')));
+    });
+
+    test('a better best set in the window is progress, so there is no stall', () {
+      // The second session reached 9 reps at 40 kg, a higher estimated max.
+      final hit = engine.evaluate(ctx([
+        s(4, [const SetData(4000, 8)]),
+        s(3, [const SetData(4000, 8)]),
+        s(2, [const SetData(4000, 9)]),
+        s(1, [const SetData(4000, 8)]),
+      ]));
+      expect(hit, isNull);
     });
 
     test('any improvement inside the window prevents it', () {

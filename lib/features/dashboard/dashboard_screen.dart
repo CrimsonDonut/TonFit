@@ -100,7 +100,6 @@ class _TodayRow extends ConsumerWidget {
     final date = EpochDay.toDate(today);
     final detail = ref.watch(dayDetailProvider(today)).valueOrNull;
     final expanded = ref.watch(todayExpandedProvider);
-    final isRest = ref.watch(restDayProvider(today)).valueOrNull ?? false;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -121,8 +120,7 @@ class _TodayRow extends ConsumerWidget {
                 ),
                 const Spacer(),
                 if (detail == null)
-                  Text(isRest ? 'Rest day' : 'No session yet',
-                      style: text.bodySmall)
+                  Text('No session yet', style: text.bodySmall)
                 else ...[
                   if (!expanded) ...[
                     Text(detail.program.name, style: text.bodyMedium),
@@ -139,16 +137,6 @@ class _TodayRow extends ConsumerWidget {
             ),
           ),
         ),
-        if (detail == null)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: () => ref
-                  .read(sessionRepositoryProvider)
-                  .markRest(today, rest: !isRest),
-              child: Text(isRest ? 'Undo rest day' : 'Mark as rest day'),
-            ),
-          ),
         if (detail != null && expanded) ...[
           DayCard(detail: detail),
           const SizedBox(height: 8),

@@ -5,7 +5,7 @@ import 'progress.dart';
 class ExerciseSession {
   const ExerciseSession({
     required this.day,
-    required this.volume,
+    required this.score,
     required this.topWeight,
     required this.repsAtTop,
     required this.sets,
@@ -26,7 +26,7 @@ class ExerciseSession {
     );
     return ExerciseSession(
       day: day,
-      volume: m.volume,
+      score: m.score,
       topWeight: m.topWeight,
       repsAtTop: m.repsAtTop,
       sets: sets,
@@ -34,7 +34,9 @@ class ExerciseSession {
   }
 
   final int day;
-  final int volume;
+
+  /// The progress score of this occurrence (see ExerciseMetrics.score).
+  final int score;
   final int topWeight;
   final int repsAtTop;
   final List<SetData> sets;
@@ -122,7 +124,7 @@ class SuggestionHit {
 }
 
 bool _improved(ExerciseSession cur, ExerciseSession prev) =>
-    cur.volume > prev.volume || cur.topWeight > prev.topWeight;
+    cur.score > prev.score || cur.topWeight > prev.topWeight;
 
 bool _sameSets(ExerciseSession a, ExerciseSession b) {
   if (a.sets.length != b.sets.length) return false;
@@ -145,7 +147,7 @@ Map<String, Object?>? _personalBest(SuggestionContext ctx, SuggestionConfig cfg)
 
 Map<String, Object?>? _largeDrop(SuggestionContext ctx, SuggestionConfig cfg) {
   if (ctx.history.length < 2) return null;
-  final pct = Progress.pctTenths(ctx.history[0].volume, ctx.history[1].volume);
+  final pct = Progress.pctTenths(ctx.history[0].score, ctx.history[1].score);
   if (pct == null || pct >= cfg.largeDropTenths) return null;
   return {'pctTenths': pct};
 }
@@ -154,7 +156,7 @@ Map<String, Object?>? _decline(SuggestionContext ctx, SuggestionConfig cfg) {
   final h = ctx.history;
   if (h.length < cfg.declineSessions + 1) return null;
   for (var i = 0; i < cfg.declineSessions; i++) {
-    if (h[i].volume >= h[i + 1].volume) return null;
+    if (h[i].score >= h[i + 1].score) return null;
   }
   return {'sessions': cfg.declineSessions};
 }

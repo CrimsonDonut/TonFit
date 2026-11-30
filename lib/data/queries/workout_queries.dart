@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/providers.dart';
 import '../../domain/epoch_day.dart';
+import '../../domain/rest_days.dart';
 import '../../domain/suggestions.dart';
 import '../database/app_database.dart';
 import '../database/database_provider.dart';
@@ -277,7 +279,11 @@ class WorkoutQueries {
 
   // --- year list ---
 
-  Future<YearData> loadYear(int year) async {
+  /// Every day of [year] that History shows, newest first: sessions, manual rest
+  /// marks, and a rest row for every other day from the first day with data up
+  /// to yesterday ([today] is epoch-day; today itself only appears once it has a
+  /// session). Rest days are worked out here, never stored.
+  Future<YearData> loadYear(int year, {required int today}) async {
     final start = EpochDay.fromDate(DateTime(year, 1, 1));
     final end = EpochDay.fromDate(DateTime(year, 12, 31));
     final query = db.select(db.daySummaries).join([
@@ -290,8 +296,7 @@ class WorkoutQueries {
         db.programs.id.equalsExp(db.sessions.programId),
       ),
     ])
-      ..where(db.daySummaries.day.isBetweenValues(start, end))
-      ..orderBy([OrderingTerm.desc(db.daySummaries.day)]);
+      ..where(db.daySummaries.day.isBetweenValues(start, end));
 
     final rows = await query.get();
     final days = <YearDay>[];
@@ -306,11 +311,36 @@ class WorkoutQueries {
         isRest: summary.isRest,
       ));
     }
-    return YearData(year: year, firstYear: await _firstYear(year), days: days);
+
+    final first = await _firstDataDay();
+    final range = RestDays.range(year: year, firstDataDay: first, today: today);
+    if (range != null) {
+      for (final d in RestDays.missing(
+        present: [for (final y in days) y.day],
+        from: range.from,
+        to: range.to,
+      )) {
+        days.add(YearDay(
+          day: d,
+          sessionId: null,
+          programName: null,
+          summaryPct: null,
+          setCount: 0,
+          isRest: true,
+        ));
+      }
+    }
+
+    days.sort((a, b) => b.day.compareTo(a.day));
+    return YearData(
+      year: year,
+      firstYear: first == null ? year : EpochDay.toDate(first).year,
+      days: days,
+    );
   }
 
-  Stream<YearData> watchYear(int year) => _watch(
-        () => loadYear(year),
+  Stream<YearData> watchYear(int year, int today) => _watch(
+        () => loadYear(year, today: today),
         [db.daySummaries, db.sessions, db.programs],
       );
 
@@ -363,13 +393,6 @@ class WorkoutQueries {
         () => loadProgramDetail(programId),
         [db.programs, db.exercises],
       );
-
-  // --- rest days ---
-
-  Stream<bool> watchIsRest(int day) => (db.select(db.daySummaries)
-        ..where((t) => t.day.equals(day)))
-      .watchSingleOrNull()
-      .map((row) => row?.isRest ?? false);
 
   Future<ExercisePicker> loadExercisePicker(int sessionId) async {
     final session = await (db.select(db.sessions)
@@ -427,9 +450,11 @@ final heatmapProvider = StreamProvider.family<HeatmapData, int>(
   (ref, year) => ref.watch(workoutQueriesProvider).watchHeatmap(year),
 );
 
-final yearDataProvider = StreamProvider.family<YearData, int>(
-  (ref, year) => ref.watch(workoutQueriesProvider).watchYear(year),
-);
+/// Depends on today's date, so the list gains a rest row when midnight passes.
+final yearDataProvider = StreamProvider.family<YearData, int>((ref, year) {
+  final today = ref.watch(todayProvider);
+  return ref.watch(workoutQueriesProvider).watchYear(year, today);
+});
 
 final streakProvider = StreamProvider<StreakState>(
   (ref) => ref.watch(workoutQueriesProvider).watchStreak(),
@@ -445,10 +470,6 @@ final allProgramsProvider = StreamProvider<List<ProgramView>>(
 
 final programDetailProvider = StreamProvider.family<ProgramDetail, int>(
   (ref, id) => ref.watch(workoutQueriesProvider).watchProgramDetail(id),
-);
-
-final restDayProvider = StreamProvider.family<bool, int>(
-  (ref, day) => ref.watch(workoutQueriesProvider).watchIsRest(day),
 );
 
 final exercisePickerProvider = StreamProvider.family<ExercisePicker, int>(

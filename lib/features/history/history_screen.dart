@@ -7,7 +7,6 @@ import '../../core/providers.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/queries/workout_queries.dart';
-import '../../data/repositories/session_repository.dart';
 import '../../domain/epoch_day.dart';
 import '../dashboard/heatmap_section.dart';
 import '../session/day_card.dart';
@@ -56,7 +55,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     });
   }
 
-  /// Log a session on, or mark as a rest day, a day that was missed.
+  /// Log a session on a day that was missed.
   Future<void> _addPastDay(int today) async {
     final todayDate = EpochDay.toDate(today);
     final picked = await showDatePicker(
@@ -78,40 +77,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       return;
     }
 
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text('${Fmt.dayLabel(picked)} ${Fmt.month(picked.month)} ${picked.year}'),
-              subtitle: const Text('Nothing is logged on this day yet'),
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.fitness_center),
-              title: const Text('Log a session'),
-              onTap: () => Navigator.of(ctx).pop('session'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.bedtime_outlined),
-              title: const Text('Mark as rest day'),
-              subtitle: const Text('Rest days never affect your streak'),
-              onTap: () => Navigator.of(ctx).pop('rest'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (choice == null || !mounted) return;
-
-    if (choice == 'session') {
-      context.push('/programs?day=$day');
-    } else {
-      await ref.read(sessionRepositoryProvider).markRest(day);
-      if (mounted) _reveal(day);
-    }
+    context.push('/programs?day=$day');
   }
 
   @override
@@ -267,7 +233,7 @@ class _YearHeader extends StatelessWidget {
         TextButton.icon(
           onPressed: onAddPastDay,
           icon: const Icon(Icons.add, size: 20),
-          label: const Text('Log or mark a past day'),
+          label: const Text('Log a past day'),
         ),
         const SizedBox(height: 8),
         heatmap,
@@ -296,24 +262,12 @@ class _DayEntry extends ConsumerWidget {
     final date = EpochDay.toDate(entry.day);
     final label = '${date.day} ${Fmt.weekday(date.weekday)}';
 
-    // A rest day: nothing to open, but the mark can be removed.
+    // A rest day: every day with no session. Tapping it logs a missed workout.
     if (entry.sessionId == null) {
       return Column(
         children: [
           InkWell(
-            onTap: () async {
-              final ok = await confirmDialog(
-                context,
-                title: 'Remove rest day?',
-                message: 'This day will no longer be marked as a rest day.',
-                confirm: 'Remove',
-              );
-              if (ok) {
-                await ref
-                    .read(sessionRepositoryProvider)
-                    .markRest(entry.day, rest: false);
-              }
-            },
+            onTap: () => context.push('/programs?day=${entry.day}'),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 16),
               child: Row(
@@ -329,7 +283,7 @@ class _DayEntry extends ConsumerWidget {
                         style: text.bodyLarge
                             ?.copyWith(color: AppColors.textMuted)),
                   ),
-                  Text('Tap to remove', style: text.bodySmall),
+                  Text('Tap to log a workout', style: text.bodySmall),
                 ],
               ),
             ),

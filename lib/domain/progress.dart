@@ -28,13 +28,17 @@ class SetData {
 /// exercise_log).
 class ExerciseMetrics {
   const ExerciseMetrics({
-    required this.volume,
+    required this.score,
     required this.setCount,
     required this.topWeight,
     required this.repsAtTop,
   });
 
-  final int volume;
+  /// The number compared between sessions to get the progress percentage:
+  /// the best set's estimated one-rep max for strength exercises, total time
+  /// (or distance) for timed ones. See [Progress.metrics]. Stored in the
+  /// exercise_log `volume` column, which keeps its old name.
+  final int score;
   final int setCount;
 
   /// Heaviest set weight (stored form); 0 when no set has a weight.
@@ -49,14 +53,22 @@ abstract final class Progress {
   /// meaningful volume. A future setting can replace this constant.
   static const int defaultBodyweightRef = 7000;
 
+  /// Estimated one-rep max of a set (Epley: weight x (1 + reps / 30)), scaled
+  /// by 30 so it stays a whole number and percentages stay exact. A single rep
+  /// counts as the weight itself. [load] is in stored weight units.
+  static int estimatedMaxScaled(int load, int reps) =>
+      load * (reps <= 1 ? 30 : 30 + reps);
+
   /// Numbers for one exercise from its sets.
   ///
-  /// Weighted: volume is weight x reps. Bodyweight: each rep counts as the
-  /// reference body weight plus any added weight. Timed and sport: each set's
-  /// `reps` holds its duration in seconds, volume is the total time, and the
-  /// "best set" is the longest single set. When [trackDistance] is on, the
-  /// total distance in metres is the volume instead (a longer run is progress)
-  /// and the best set is the farthest single set.
+  /// The [ExerciseMetrics.score] is what progress is measured on:
+  ///  * Weighted: the best set's estimated one-rep max. Lifting more weight for
+  ///    fewer reps counts as getting stronger, which total volume gets wrong.
+  ///  * Bodyweight: the same, with the load being the reference body weight
+  ///    plus any added weight.
+  ///  * Timed and sport: each set's `reps` holds its duration in seconds, and the
+  ///    score is the total time. When [trackDistance] is on, the total distance
+  ///    in metres instead (a longer run is progress).
   static ExerciseMetrics metrics(
     List<SetData> sets, {
     ExerciseType type = ExerciseType.weighted,
@@ -72,7 +84,7 @@ abstract final class Progress {
         if (amount > longest) longest = amount;
       }
       return ExerciseMetrics(
-        volume: total,
+        score: total,
         setCount: sets.length,
         topWeight: 0,
         repsAtTop: longest,
@@ -80,11 +92,13 @@ abstract final class Progress {
     }
 
     final bodyweight = type == ExerciseType.bodyweight;
-    var volume = 0;
+    var best = 0;
     var top = 0;
     for (final s in sets) {
       final w = s.weight ?? 0;
-      volume += (bodyweight ? bodyweightRef + w : w) * s.reps;
+      final load = bodyweight ? bodyweightRef + w : w;
+      final estimate = estimatedMaxScaled(load, s.reps);
+      if (estimate > best) best = estimate;
       if (w > top) top = w;
     }
     var repsAtTop = 0;
@@ -92,54 +106,36 @@ abstract final class Progress {
       if ((s.weight ?? 0) == top && s.reps > repsAtTop) repsAtTop = s.reps;
     }
     return ExerciseMetrics(
-      volume: volume,
+      score: best,
       setCount: sets.length,
       topWeight: top,
       repsAtTop: repsAtTop,
     );
   }
 
-  /// Change versus the previous volume, in tenths of a percent
+  /// Change versus the previous score, in tenths of a percent
   /// (+3.8% = 38). Null means "New" (no usable previous value).
   static int? pctTenths(int now, int? previous) {
     if (previous == null || previous <= 0) return null;
     return ((now - previous) * 1000 / previous).round();
   }
 
-  /// Session % compares only exercises present in both sessions, so skipped or
-  /// newly added exercises don't distort it. Maps are exerciseId -> volume.
+  /// Session %: the average of each repeated exercise's own change, so every
+  /// exercise counts equally whatever the weights or units (a lateral raise
+  /// matters as much as a squat). Only exercises present in both sessions
+  /// count, so skipped or newly added ones don't distort it. Maps are
+  /// exerciseId -> score. Null when no exercise can be compared.
   static int? sessionPctTenths(Map<int, int> now, Map<int, int> previous) {
-    var sumNow = 0;
-    var sumPrev = 0;
-    var common = 0;
+    var sum = 0.0;
+    var count = 0;
     for (final e in now.entries) {
       final p = previous[e.key];
-      if (p == null) continue;
-      sumNow += e.value;
-      sumPrev += p;
-      common++;
+      if (p == null || p <= 0) continue;
+      sum += (e.value - p) * 1000 / p;
+      count++;
     }
-    if (common == 0) return null;
-    return pctTenths(sumNow, sumPrev);
-  }
-
-  /// Session % when a session mixes strength and timed work. Volume (kg x
-  /// reps) and seconds can't be added together, so each kind is compared on its
-  /// own, over the exercises present in both sessions, and the session % is the
-  /// average of the kinds that have a comparison. A strength-only session gives
-  /// exactly [sessionPctTenths]. Sport is left out: it has no comparison.
-  static int? sessionPctByKind({
-    required Map<int, int> nowStrength,
-    required Map<int, int> previousStrength,
-    required Map<int, int> nowTimed,
-    required Map<int, int> previousTimed,
-  }) {
-    final parts = [
-      sessionPctTenths(nowStrength, previousStrength),
-      sessionPctTenths(nowTimed, previousTimed),
-    ].whereType<int>().toList();
-    if (parts.isEmpty) return null;
-    return (parts.fold<int>(0, (a, b) => a + b) / parts.length).round();
+    if (count == 0) return null;
+    return (sum / count).round();
   }
 
   /// "+3.8%", "-2.1%", "0.0%", or "New". The sign is always shown so color is

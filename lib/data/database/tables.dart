@@ -89,6 +89,9 @@ class ExerciseLogs extends Table {
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
 
   // Cached values
+  /// The progress score compared between sessions: the best set's estimated
+  /// one-rep max (scaled by 30) for strength exercises, total seconds or metres
+  /// for timed ones. The column keeps its original name, "volume".
   IntColumn get volume => integer().withDefault(const Constant(0))();
   IntColumn get setCount => integer().withDefault(const Constant(0))();
   IntColumn get bestWeight => integer().nullable()();
